@@ -1,14 +1,11 @@
-"""make.fun entry: corgi astronaut slurping ramen in zero gravity.
+"""Scene generator v3: corgi astronaut slurping ramen in zero gravity.
 
-Competition slug: u-anhtan7d123-corgi-astronaut-slurping-ramen-in-zero-f73bc4e8
+make.fun competition corgi-1223, entry
+u-anhtan7d123-corgi-astronaut-slurping-ramen-in-zero-f73bc4e8.
 
-A flat vector-style illustration of a cheerful corgi astronaut floating
-in zero gravity by a window over Earth, slurping cup ramen with
-chopsticks — one noodle stretching from the cup to its outstretched
-tongue. Drawn at 2048x2048, Lanczos-downscaled to exactly 1024x1024, and
-saved as PNG to $MAKEFUN_OUTPUT_DIR/entry.png (default /output).
-
-Deterministic: every random draw is seeded, so reruns are byte-identical.
+Fixes over v2: corgi lifted off the frame bottom, belly buttons replaced by
+small suit snaps, fluffy white blurred clouds, chopsticks held in the right
+glove, noodle routed below the right ear to the tongue.
 """
 import math
 import os
@@ -17,7 +14,7 @@ import random
 from PIL import Image, ImageDraw, ImageFilter
 
 S = 2048
-HX, HY, HR = 1024, 1090, 880  # porthole centre and radius
+HX, HY, HR = 1024, 1090, 880
 
 
 def p(cx, cy, r, deg):
@@ -44,8 +41,7 @@ def main():
 
     scene = Image.new("RGB", (S, S), (0, 0, 0))
     sd = ImageDraw.Draw(scene)
-    # seeded starfield: keeps every run byte-identical
-    random.seed(20261223)
+    random.seed(7)  # deterministic star field
     for _ in range(500):
         x, y = random.randrange(S), random.randrange(S)
         r = random.choice([1, 1, 1, 2, 2, 3, 4])
@@ -183,14 +179,14 @@ def main():
     def squig(pts, w=20):
         d.line(pts, fill=(238, 198, 110), width=w, joint="curve")
 
-    def wave(x0, y0, x1, y1, amp):
+    def wave(x0, y0, x1, y1, amp, mid):
         return [(x0 + (x1 - x0) * i / 24, y0 + (y1 - y0) * i / 24
                  + amp * math.sin(i / 24 * 9) * (1 - abs(i / 12 - 1) * 0.4))
                 for i in range(25)]
 
-    squig(wave(1500, 480, 1600, 300, 40))
-    squig(wave(1640, 500, 1780, 380, 44))
-    squig(wave(1440, 500, 1330, 330, 36))
+    squig(wave(1500, 480, 1600, 300, 40, None))
+    squig(wave(1640, 500, 1780, 380, 44, None))
+    squig(wave(1440, 500, 1330, 330, 36, None))
     # noodle from cup to tongue, dipping under the right ear
     squig([(1520, 560), (1420, 740), (1300, 950), (1150, 1080), (1020, 1050)], 22)
     for x, y, r in [(1240, 300, 40), (1830, 300, 32), (1400, 190, 22), (1180, 420, 26)]:
@@ -203,11 +199,10 @@ def main():
         d.ellipse([x - r, y - r, x + r, y + r], outline=(160, 180, 220), width=7)
 
     img = img.resize((1024, 1024), Image.LANCZOS)
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    out_path = os.path.join(out_dir, "entry.png")
-    img.save(out_path, "PNG")
-    print("wrote", out_path)
+    out = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out, exist_ok=True)
+    img.save(os.path.join(out, "entry.png"), "PNG")
+    print("wrote entry.png")
 
 
 if __name__ == "__main__":
