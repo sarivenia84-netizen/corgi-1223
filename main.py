@@ -1,431 +1,219 @@
-"""make.fun entry — u-anhtan7d123-corgi-astronaut-slurping-ramen-in-zero-f73bc4e8
-
-Deterministic Pillow renderer, authored from the entry spec (no external art):
-a cheerful corgi astronaut floats in zero gravity beside a round porthole
-window overlooking Earth, slurping ONE long noodle that stretches from a
-tilted floating instant-ramen cup all the way to its tongue. Chopsticks in
-one glove reach up toward the cup; extra noodles and broth droplets drift
-away as zero-g spheres among sparkle stars and tiny bubbles.
-
-Output: <MAKEFUN_OUTPUT_DIR|/output>/entry.png — 1024x1024 PNG, flat vector
-style on a dark navy cabin wall with subtle panel lines, rendered at
-2048x2048 and downscaled with LANCZOS for smooth edges.
-
-Run: MAKEFUN_OUTPUT_DIR=/output python3 main.py
+"""make.fun entry u-anhtan7d123-corgi-astronaut-slurping-ramen-in-zero-f73bc4e8.
+Pure-stdlib renderer for python3.13 (no third-party packages): a small software
+rasterizer draws the corgi astronaut ramen scene onto an RGB bytearray and a
+built-in PNG encoder writes a deterministic 1024x1024 entry.png to
+$MAKEFUN_OUTPUT_DIR. No network, no fonts, no external files, seeded randomness.
 """
-
+import binascii
 import math
 import os
 import random
-
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
-
-S = 2            # supersample factor: draw at 2048, save at 1024
-SIZE = 1024
-DEV = SIZE * S
-
-try:
-    RESAMPLE = Image.Resampling.BICUBIC
-    LANCZOS = Image.Resampling.LANCZOS
-except AttributeError:  # very old Pillow
-    RESAMPLE = Image.BICUBIC
-    LANCZOS = Image.LANCZOS
-
-# ------------------------------------------------------------------ palette
-WALL = (29, 43, 80)         # dark navy cabin wall
-PANEL = (40, 58, 106)       # subtle panel seams
-RIVET2 = (48, 68, 118)
-SPACE = (9, 15, 43)
-OUT = (51, 35, 26)          # cartoon outline
-
-ORANGE = (242, 145, 61)
-ORANGE_D = (214, 118, 38)
-MUZZLE = (247, 170, 95)
-BLUSH = (238, 116, 66)
-CREAM = (255, 255, 255)
-SUIT = (243, 246, 251)
-GREY = (154, 165, 184)
-GREY_D = (118, 129, 150)
-PACK = (141, 153, 175)
-PACK_D = (110, 121, 143)
-RED = (226, 70, 62)
-GREEN = (94, 196, 112)
-YELLOW = (243, 203, 82)
-BLUE = (86, 162, 231)
-BROW = (124, 62, 20)
-EYE = (40, 24, 16)
-NOSE = (66, 32, 20)
-MOUTH = (84, 38, 26)
-TONGUE = (255, 143, 163)
-TONGUE_D = (219, 96, 124)
-NOODLE = (243, 217, 122)
-NOODLE_D = (206, 170, 74)
-BROTH = (233, 179, 94)
-BROTH_D = (210, 152, 66)
-CHOP = (219, 162, 92)
-FRAME = (176, 187, 206)
-FRAME_D = (126, 138, 160)
-FRAME_L = (235, 241, 249)
-RIVET = (128, 140, 162)
-OCEAN = (52, 130, 218)
-LAND = (94, 182, 108)
-LAND_D = (72, 156, 90)
-ATMO = (162, 216, 255)
-SPARK = (255, 243, 176)
-STAR_SHADES = [(255, 255, 255), (203, 217, 255), (255, 240, 198)]
-BUBBLE = (214, 231, 255)
-
-# porthole / earth geometry (1024-space units)
-GX, GY, GR_OUT, GR = 640.0, 320.0, 250.0, 212.0
-EX, EY, ER = 715.0, 455.0, 160.0
-
-
-# ------------------------------------------------------------------ helpers
-def P(x, y):
-    return (x * S, y * S)
-
-
-def B(x0, y0, x1, y1):
-    return [x0 * S, y0 * S, x1 * S, y1 * S]
-
-
-def U(w):
-    return max(1, round(w * S))
-
-
-def poly(d, pts, fill=None, outline=None, ow=0):
-    spts = [P(x, y) for (x, y) in pts]
-    if fill is not None:
-        d.polygon(spts, fill=fill)
-    if outline is not None:
-        d.line(spts + [spts[0]], fill=outline, width=U(ow), joint="curve")
-
-
-def ell(d, x0, y0, x1, y1, fill=None, outline=None, ow=0):
-    d.ellipse(B(x0, y0, x1, y1), fill=fill, outline=outline,
-              width=U(ow) if outline else 0)
-
-
-def rrect(d, x0, y0, x1, y1, r, fill=None, outline=None, ow=0):
-    d.rounded_rectangle(B(x0, y0, x1, y1), radius=r * S, fill=fill,
-                        outline=outline, width=U(ow) if outline else 0)
-
-
-def stroke(d, pts, w, fill):
-    d.line([P(x, y) for (x, y) in pts], fill=fill, width=U(w), joint="curve")
-
-
-def outlined_stroke(d, pts, w, fill, ow):
-    stroke(d, pts, w + 2 * ow, OUT)
-    stroke(d, pts, w, fill)
-
-
-def sparkle(d, cx, cy, r, fill, rot=0.0):
-    pts = []
-    for i in range(8):
-        ang = math.pi / 4 * i + rot
-        rad = r if i % 2 == 0 else r * 0.38
-        pts.append(P(cx + rad * math.sin(ang), cy - rad * math.cos(ang)))
-    d.polygon(pts, fill=fill)
-
-
-def bubble(d, cx, cy, r):
-    ell(d, cx - r, cy - r, cx + r, cy + r, fill=BUBBLE,
-        outline=(255, 255, 255), ow=2)
-    ell(d, cx - r * 0.45, cy - r * 0.55, cx - r * 0.05, cy - r * 0.15,
-        fill=(255, 255, 255))
-
-
-def droplet(d, cx, cy, r):
-    ell(d, cx - r, cy - r, cx + r, cy + r, fill=BROTH, outline=BROTH_D, ow=2)
-    ell(d, cx - r * 0.45, cy - r * 0.55, cx - r * 0.05, cy - r * 0.15,
-        fill=(255, 244, 220))
-
-
-def catmull(pts, segs=24):
-    p = [pts[0]] + list(pts) + [pts[-1]]
-    out = []
-    for i in range(1, len(p) - 2):
-        p0, p1, p2, p3 = p[i - 1], p[i], p[i + 1], p[i + 2]
-        for j in range(segs):
-            t = j / segs
-            t2, t3 = t * t, t * t * t
-            x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t
-                       + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
-                       + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
-            y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t
-                       + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
-                       + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
-            out.append((x, y))
-    out.append(pts[-1])
-    return out
-
-
-# ------------------------------------------------------------------- scenes
-def draw_wall(d):
-    d.line([P(-20, 120), P(1044, 120)], fill=PANEL, width=U(3))
-    d.line([P(-20, 700), P(1044, 700)], fill=PANEL, width=U(3))
-    d.line([P(90, -20), P(90, 1044)], fill=PANEL, width=U(3))
-    d.line([P(935, -20), P(935, 1044)], fill=PANEL, width=U(3))
-    for (rx, ry) in ((90, 120), (512, 120), (935, 120),
-                     (90, 700), (512, 700), (935, 700)):
-        ell(d, rx - 4, ry - 4, rx + 4, ry + 4, fill=RIVET2)
-
-
-def draw_porthole(img):
-    glass = Image.new("RGBA", (DEV, DEV), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glass)
-    ell(gd, GX - GR, GY - GR, GX + GR, GY + GR, fill=SPACE)
-
-    rng = random.Random(20261223)  # fixed seed -> deterministic starfield
-    for _ in range(70):
-        a = rng.uniform(0, 2 * math.pi)
-        rr = math.sqrt(rng.uniform(0, 1)) * (GR - 14)
-        sx, sy = GX + rr * math.cos(a), GY + rr * math.sin(a)
-        r = rng.uniform(1.3, 3.2)
-        ell(gd, sx - r, sy - r, sx + r, sy + r, fill=rng.choice(STAR_SHADES))
-    for (sx, sy, r) in ((505, 190, 7), (568, 122, 5), (520, 300, 6),
-                        (585, 415, 6), (700, 172, 6)):
-        sparkle(gd, sx, sy, r, (255, 255, 255))
-
-    earth = Image.new("RGBA", (DEV, DEV), (0, 0, 0, 0))
-    ed = ImageDraw.Draw(earth)
-    ell(ed, EX - ER - 11, EY - ER - 11, EX + ER + 11, EY + ER + 11, fill=ATMO)
-    ell(ed, EX - ER, EY - ER, EX + ER, EY + ER, fill=OCEAN)
-    ell(ed, 645, 340, 805, 455, fill=LAND)
-    ell(ed, 580, 465, 715, 585, fill=LAND)
-    ell(ed, 760, 490, 885, 600, fill=LAND)
-    ell(ed, 695, 555, 795, 640, fill=LAND_D)
-    ell(ed, 615, 375, 700, 445, fill=LAND_D)
-    ell(ed, 795, 375, 875, 452, fill=LAND_D)
-    emask = Image.new("L", (DEV, DEV), 0)
-    ImageDraw.Draw(emask).ellipse(
-        B(EX - ER - 11, EY - ER - 11, EX + ER + 11, EY + ER + 11), fill=255)
-    earth.putalpha(ImageChops.multiply(earth.split()[3], emask))
-
-    cloud = Image.new("RGBA", (DEV, DEV), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(cloud)
-
-    def puff(cx, cy, s):
-        ell(cd, cx - s, cy - s * 0.55, cx + s, cy + s * 0.55,
-            fill=(255, 255, 255, 235))
-        ell(cd, cx - s * 0.55, cy - s * 0.92, cx + s * 0.72, cy + s * 0.12,
-            fill=(255, 255, 255, 235))
-        ell(cd, cx - s * 0.8, cy - s * 0.12, cx + s * 0.5, cy + s * 0.75,
-            fill=(255, 255, 255, 235))
-
-    puff(660, 395, 52)
-    puff(800, 430, 44)
-    puff(705, 545, 48)
-    puff(835, 555, 36)
-    puff(600, 470, 30)
-    cloud = cloud.filter(ImageFilter.GaussianBlur(12))
-    cmask = ImageChops.darker(cloud.split()[3], emask)
-    earth.paste(cloud, (0, 0), cmask)
-
-    glass.paste(earth, (0, 0), earth.split()[3])
-
-    gmask = Image.new("L", (DEV, DEV), 0)
-    ImageDraw.Draw(gmask).ellipse(B(GX - GR, GY - GR, GX + GR, GY + GR),
-                                  fill=255)
-    img.paste(glass, (0, 0), gmask)
-
-    d = ImageDraw.Draw(img)
-    ell(d, GX - GR_OUT, GY - GR_OUT, GX + GR_OUT, GY + GR_OUT,
-        fill=FRAME, outline=OUT, ow=4)
-    ell(d, GX - GR, GY - GR, GX + GR, GY + GR, outline=FRAME_D, ow=5)
-    for i in range(10):
-        a = math.radians(8 + i * 36)
-        rx = GX + (GR_OUT - 19) * math.cos(a)
-        ry = GY + (GR_OUT - 19) * math.sin(a)
-        ell(d, rx - 7, ry - 7, rx + 7, ry + 7, fill=RIVET,
-            outline=FRAME_D, ow=2)
-        ell(d, rx - 4.5, ry - 4.5, rx - 1.2, ry - 1.2, fill=FRAME_L)
-
-    ov = Image.new("RGBA", (DEV, DEV), (0, 0, 0, 0))
-    od = ImageDraw.Draw(ov)
-    od.arc(B(GX - GR + 5, GY - GR + 5, GX + GR - 5, GY + GR - 5),
-           195, 252, fill=(255, 255, 255, 150), width=U(8))
-    od.arc(B(GX - GR + 9, GY - GR + 9, GX + GR - 9, GY + GR - 9),
-           15, 62, fill=(255, 255, 255, 110), width=U(8))
-    od.arc(B(GX - GR_OUT + 6, GY - GR_OUT + 6, GX + GR_OUT - 6, GY + GR_OUT - 6),
-           200, 250, fill=(255, 255, 255, 170), width=U(10))
-    od.arc(B(GX - GR_OUT + 6, GY - GR_OUT + 6, GX + GR_OUT - 6, GY + GR_OUT - 6),
-           20, 70, fill=(15, 25, 50, 90), width=U(9))
-    return Image.alpha_composite(img, ov)
-
-
-def make_cup():
-    cw, ch = 128, 190
-    spr = Image.new("RGBA", (cw * S, ch * S), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(spr)
-
-    sil = [(12, 40), (108, 40), (99, 145)]
-    for a in range(0, 181, 8):
-        ang = math.radians(a)
-        sil.append((60 + 39 * math.cos(ang), 145 + 27 * math.sin(ang)))
-    poly(sd, sil, fill=CREAM)
-    poly(sd, [(13.5, 44), (29, 44), (36, 166), (25, 166)],
-         fill=(226, 233, 242))
-    poly(sd, [(15.5, 78), (104.5, 78), (101, 118), (19, 118)], fill=RED)
-    rrect(sd, 44, 88, 76, 110, 5, fill=CREAM)
-    sd.line([P(50, 96), P(70, 96)], fill=RED, width=U(3))
-    sd.line([P(52, 103), P(68, 103)], fill=RED, width=U(3))
-    poly(sd, sil, outline=OUT, ow=5)
-
-    ell(sd, 10, 21, 110, 49, fill=BROTH, outline=OUT, ow=5)
-    sd.arc(B(28, 26, 62, 44), 190, 350, fill=NOODLE, width=U(4))
-    sd.arc(B(58, 25, 94, 43), 195, 345, fill=NOODLE, width=U(4))
-    sd.arc(B(40, 30, 84, 45), 20, 160, fill=BROTH_D, width=U(3))
-
-    return spr.rotate(35, expand=True, resample=RESAMPLE)
-
-
-def draw_corgi(d):
-    # backpack (behind the body)
-    rrect(d, 168, 585, 278, 775, 16, fill=PACK, outline=OUT, ow=5)
-    d.line([P(182, 645), P(264, 645)], fill=PACK_D, width=U(6))
-    d.line([P(200, 588), P(190, 542)], fill=OUT, width=U(5))
-    ell(d, 182, 524, 198, 540, fill=RED, outline=OUT, ow=3)
-
-    # arms (behind torso)
-    outlined_stroke(d, [(285, 650), (240, 700), (198, 726)], 30, SUIT, 5)
-    outlined_stroke(d, [(480, 660), (540, 545), (578, 462)], 30, SUIT, 5)
-
-    # legs + boots
-    outlined_stroke(d, [(320, 820), (300, 860), (284, 880)], 28, SUIT, 5)
-    outlined_stroke(d, [(430, 820), (452, 856), (466, 876)], 28, SUIT, 5)
-    ell(d, 246, 852, 320, 908, fill=ORANGE, outline=OUT, ow=5)
-    ell(d, 246, 878, 288, 908, fill=ORANGE_D)
-    ell(d, 438, 852, 512, 904, fill=ORANGE, outline=OUT, ow=5)
-    ell(d, 470, 876, 512, 904, fill=ORANGE_D)
-
-    # torso
-    ell(d, 255, 595, 505, 845, fill=SUIT, outline=OUT, ow=5)
-
-    # collar, waistband, snaps
-    ell(d, 308, 578, 456, 646, fill=ORANGE, outline=OUT, ow=4)
-    rrect(d, 300, 798, 460, 826, 13, fill=ORANGE, outline=OUT, ow=4)
-    ell(d, 343, 805, 357, 819, fill=ORANGE_D, outline=OUT, ow=3)
-    ell(d, 418, 805, 432, 819, fill=ORANGE_D, outline=OUT, ow=3)
-
-    # grey chest control panel with indicator squares + sliders
-    rrect(d, 330, 658, 452, 758, 12, fill=GREY, outline=OUT, ow=4)
-    rrect(d, 344, 672, 368, 696, 4, fill=RED)
-    rrect(d, 378, 672, 402, 696, 4, fill=GREEN)
-    rrect(d, 344, 708, 368, 732, 4, fill=YELLOW)
-    rrect(d, 378, 708, 402, 732, 4, fill=BLUE)
-    d.line([P(424, 672), P(424, 732)], fill=GREY_D, width=U(5))
-    ell(d, 417, 682, 431, 696, fill=CREAM, outline=OUT, ow=2)
-    d.line([P(440, 672), P(440, 732)], fill=GREY_D, width=U(5))
-    ell(d, 433, 706, 447, 720, fill=CREAM, outline=OUT, ow=2)
-
-    # large upright ears (behind head)
-    poly(d, [(262, 374), (312, 352), (240, 212)], fill=ORANGE,
-         outline=OUT, ow=5)
-    poly(d, [(280, 366), (303, 358), (254, 240)], fill=ORANGE_D)
-    poly(d, [(388, 352), (438, 374), (460, 212)], fill=ORANGE,
-         outline=OUT, ow=5)
-    poly(d, [(397, 358), (420, 366), (446, 240)], fill=ORANGE_D)
-
-    # big head
-    ell(d, 205, 345, 495, 635, fill=ORANGE, outline=OUT, ow=5)
-
-    # white blaze on the forehead
-    poly(d, [(350, 350), (378, 398), (372, 468), (350, 496), (328, 468),
-             (322, 398)], fill=CREAM)
-
-    # raised happy brows
-    d.arc(B(258, 400, 324, 442), 200, 340, fill=BROW, width=U(9))
-    d.arc(B(378, 400, 444, 442), 200, 340, fill=BROW, width=U(9))
-
-    # big sparkly dark eyes with highlights
-    ell(d, 269, 448, 321, 512, fill=EYE, outline=OUT, ow=3)
-    ell(d, 382, 448, 434, 512, fill=EYE, outline=OUT, ow=3)
-    ell(d, 277, 459, 296, 478, fill=CREAM)
-    ell(d, 300, 487, 309, 496, fill=CREAM)
-    ell(d, 390, 459, 409, 478, fill=CREAM)
-    ell(d, 413, 487, 422, 496, fill=CREAM)
-    sparkle(d, 415, 492, 5, CREAM, rot=0.4)
-
-    # blush
-    ell(d, 222, 528, 258, 556, fill=BLUSH)
-    ell(d, 446, 528, 482, 556, fill=BLUSH)
-
-    # orange muzzle, freckles, nose, wide open smile, lolling tongue
-    ell(d, 270, 520, 434, 640, fill=MUZZLE, outline=OUT, ow=4)
-    for (fx, fy) in ((302, 548), (312, 560), (298, 566),
-                     (402, 548), (392, 560), (406, 566)):
-        ell(d, fx - 3, fy - 3, fx + 3, fy + 3, fill=(198, 106, 42))
-    ell(d, 336, 519, 368, 545, fill=NOSE, outline=OUT, ow=3)
-    d.pieslice(B(298, 540, 412, 628), 0, 180, fill=MOUTH, outline=OUT,
-               width=U(4))
-    ell(d, 345, 592, 458, 656, fill=TONGUE, outline=TONGUE_D, ow=4)
-    d.line([P(372, 606), P(430, 636)], fill=TONGUE_D, width=U(3))
-
-
-NOODLE_PTS = [(801, 160), (752, 280), (668, 412), (585, 500),
-              (490, 555), (455, 592), (436, 612)]
-
-
-def draw_noodle(d):
-    pts = catmull(NOODLE_PTS, 26)
-    stroke(d, pts, 23, NOODLE_D)
-    stroke(d, pts, 13, NOODLE)
-
-
-def draw_chopsticks(d):
-    outlined_stroke(d, [(598, 432), (796, 218)], 9, CHOP, 3)
-    outlined_stroke(d, [(585, 445), (783, 231)], 9, CHOP, 3)
-    d.line([P(558, 455), P(582, 465)], fill=ORANGE, width=U(12))
-    ell(d, 564, 419, 616, 471, fill=ORANGE, outline=OUT, ow=5)
-
-
-def main():
-    img = Image.new("RGBA", (DEV, DEV), WALL)
-    d = ImageDraw.Draw(img)
-    draw_wall(d)
-
-    img = draw_porthole(img)
-    d = ImageDraw.Draw(img)
-
-    sparkle(d, 140, 245, 15, SPARK)
-    sparkle(d, 965, 585, 13, CREAM)
-    sparkle(d, 225, 130, 10, CREAM)
-    sparkle(d, 712, 880, 12, SPARK)
-    sparkle(d, 545, 195, 9, SPARK)
-    sparkle(d, 95, 640, 10, CREAM)
-    bubble(d, 615, 132, 9)
-    bubble(d, 508, 318, 7)
-    bubble(d, 932, 428, 8)
-    bubble(d, 243, 168, 6)
-    bubble(d, 668, 748, 8)
-    bubble(d, 180, 470, 6)
-
-    spr = make_cup()
-    img.paste(spr, (round(880 * S - spr.width / 2),
-                    round(178 * S - spr.height / 2)), spr)
-    d = ImageDraw.Draw(img)
-
-    for strand, w in ((((742, 262), (714, 296), (704, 334)), 8),
-                      (((884, 306), (866, 348), (880, 386)), 8),
-                      (((700, 208), (678, 240), (690, 272)), 6)):
-        pts = catmull(list(strand), 16)
-        stroke(d, pts, w + 8, NOODLE_D)
-        stroke(d, pts, w, NOODLE)
-    for (dx, dy, r) in ((770, 226, 9), (748, 270, 7), (722, 318, 8),
-                        (695, 372, 5.5), (650, 452, 5), (478, 570, 4)):
-        droplet(d, dx, dy, r)
-
-    draw_corgi(d)
-    draw_noodle(d)
-    draw_chopsticks(d)
-
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    final = img.convert("RGB").resize((SIZE, SIZE), LANCZOS)
-    final.save(os.path.join(out_dir, "entry.png"), "PNG")
+import struct
+import zlib
+
+W = H = 1024
+buf = bytearray(W * H * 3)
+
+WALL, WALL_D = bytes((30, 34, 60)), bytes((24, 27, 48))
+STAR, SPARK, SEA, ATMO = bytes((240, 244, 255)), bytes((255, 242, 190)), bytes((56, 124, 204)), bytes((152, 204, 248))
+LAND, LAND2, CLOUD = bytes((86, 176, 96)), bytes((64, 148, 78)), bytes((242, 248, 254))
+METAL, METAL_L, METAL_D = bytes((152, 160, 176)), bytes((198, 206, 220)), bytes((106, 114, 132))
+SUIT, PANEL, PACK = bytes((246, 247, 250)), bytes((224, 228, 238)), bytes((204, 208, 220))
+ORANGE, FUR, INNER = bytes((242, 132, 44)), bytes((236, 152, 64)), bytes((244, 150, 150))
+WHITE, EYE, BROWN = bytes((252, 252, 254)), bytes((38, 34, 44)), bytes((120, 80, 42))
+NOSE, MOUTH, TONGUE, TONGUE_D = bytes((70, 34, 38)), bytes((72, 30, 36)), bytes((240, 112, 134)), bytes((212, 82, 108))
+DOME, RIM, CUP, CUP_SH, RED = bytes((172, 218, 246)), bytes((250, 252, 255)), bytes((248, 246, 240)), bytes((226, 222, 212)), bytes((208, 52, 52))
+NOODLE, BROTH, CHOP = bytes((240, 202, 96)), bytes((244, 164, 64)), bytes((184, 132, 76))
+
+PCX, PCY, PR = 560, 320, 236  # porthole centre and window radius
+
+
+def hline(xa, xb, y, c):
+    if y < 0 or y >= H or xa > xb:
+        return
+    xa, xb = max(0, xa), min(W - 1, xb)
+    i = (y * W + xa) * 3
+    n = (xb - xa + 1) * 3
+    buf[i:i + n] = c * (n // 3)
+
+
+def fill_rect(x0, y0, x1, y1, c):
+    for y in range(max(0, y0), min(H - 1, y1) + 1):
+        hline(x0, x1, y, c)
+
+
+def fill_ellipse(cx, cy, rx, ry, c):
+    if rx <= 0 or ry <= 0:
+        return
+    for y in range(max(0, int(cy - ry)), min(H - 1, int(cy + ry)) + 1):
+        t = (y - cy) / ry
+        dx = rx * math.sqrt(max(0.0, 1.0 - t * t))
+        hline(int(cx - dx), int(cx + dx), y, c)
+
+
+def fill_circle(cx, cy, r, c): fill_ellipse(cx, cy, r, r, c)
+
+
+def fill_ring(cx, cy, ro, ri, c):
+    for y in range(max(0, int(cy - ro)), min(H - 1, int(cy + ro)) + 1):
+        t = y - cy
+        d2 = ro * ro - t * t
+        if d2 <= 0:
+            continue
+        dxo = math.sqrt(d2)
+        i2 = ri * ri - t * t
+        if i2 <= 0:
+            hline(int(cx - dxo), int(cx + dxo), y, c)
+        else:
+            dxi = math.sqrt(i2)
+            hline(int(cx - dxo), int(cx - dxi), y, c)
+            hline(int(cx + dxi), int(cx + dxo), y, c)
+
+
+def fill_polygon(pts, c):
+    ys = [p[1] for p in pts]
+    n = len(pts)
+    for y in range(max(0, int(min(ys))), min(H - 1, int(max(ys))) + 1):
+        yc = y + 0.5
+        xs = []
+        for i in range(n):
+            ax, ay = pts[i]
+            bx, by = pts[(i + 1) % n]
+            if (ay <= yc) != (by <= yc):
+                xs.append(ax + (yc - ay) * (bx - ax) / (by - ay))
+        xs.sort()
+        for i in range(0, len(xs) - 1, 2):
+            hline(int(xs[i]), int(xs[i + 1]), y, c)
+
+
+def draw_line(x0, y0, x1, y1, c, w=4):
+    steps = max(2, int(2 * math.hypot(x1 - x0, y1 - y0)))
+    for i in range(steps + 1):
+        t = i / steps
+        fill_circle(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, w / 2.0, c)
+
+
+def sparkle(x, y, r, c):
+    k = 0.28 * r
+    fill_polygon([(x, y - r), (x + k, y - k), (x + r, y), (x + k, y + k),
+                  (x, y + r), (x - k, y + k), (x - r, y), (x - k, y - k)], c)
+
+
+def scene():
+    random.seed(7)
+    fill_rect(0, 0, W - 1, H - 1, WALL)                   # dark navy cabin wall
+    fill_rect(96, 0, 102, H - 1, WALL_D)
+    fill_rect(922, 0, 928, H - 1, WALL_D)
+    fill_rect(0, 950, W - 1, 956, WALL_D)
+    # deep space seen through the porthole
+    for _ in range(90):
+        x, y = PCX + random.uniform(-228, 228), PCY + random.uniform(-228, 228)
+        if (x - PCX) ** 2 + (y - PCY) ** 2 < 228 ** 2:
+            fill_circle(x, y, random.choice((1.2, 1.6, 2.2, 3.0)), STAR)
+    sparkle(430, 168, 13, STAR)
+    sparkle(468, 126, 8, STAR)
+    fill_circle(655, 425, 155, SEA)                       # Earth
+    fill_ring(655, 425, 163, 155, ATMO)                   # light-blue atmosphere rim
+    fill_ellipse(598, 372, 56, 40, LAND)
+    fill_ellipse(706, 468, 58, 42, LAND2)
+    fill_ellipse(740, 350, 38, 28, LAND)
+    fill_ellipse(566, 490, 42, 32, LAND2)
+    fill_ellipse(588, 330, 42, 13, CLOUD)
+    fill_ellipse(622, 320, 30, 11, CLOUD)
+    fill_ellipse(678, 502, 46, 14, CLOUD)
+    fill_ellipse(560, 434, 34, 11, CLOUD)
+    # wall back over everything outside the window, then metal frame + rivets
+    fill_ring(PCX, PCY, 900, PR, WALL)
+    fill_ring(PCX, PCY, 268, PR, METAL)
+    fill_ring(PCX, PCY, 268, 261, METAL_L)
+    fill_ring(PCX, PCY, 244, PR, METAL_D)
+    for i in range(12):
+        a = i * math.pi / 6
+        rx, ry = PCX + 252 * math.cos(a), PCY + 252 * math.sin(a)
+        fill_circle(rx, ry, 9, METAL_D)
+        fill_circle(rx - 3, ry - 3, 3, METAL_L)
+    # corgi astronaut, centre-left, in zero gravity
+    fill_ellipse(240, 810, 84, 128, PACK)                 # backpack
+    fill_ellipse(420, 830, 186, 132, SUIT)                # torso
+    fill_ellipse(420, 706, 98, 26, ORANGE)                # collar trim
+    fill_ellipse(420, 704, 64, 13, SUIT)
+    fill_rect(340, 742, 500, 822, PANEL)                  # chest panel
+    for x, col in ((354, RED), (388, SPARK), (422, LAND), (456, SEA)):
+        fill_rect(x, 768, x + 22, 790, col)
+    draw_line(300, 724, 252, 696, SUIT, 44)               # left arm
+    fill_circle(244, 686, 30, ORANGE)                     # left glove
+    draw_line(544, 730, 660, 528, SUIT, 44)               # right arm reaching up
+    fill_circle(662, 518, 30, ORANGE)                     # right glove
+    draw_line(372, 934, 330, 982, SUIT, 40)               # legs
+    draw_line(468, 934, 512, 976, SUIT, 40)
+    fill_ellipse(322, 996, 46, 26, ORANGE)                # boots
+    fill_ellipse(524, 988, 46, 26, ORANGE)
+    fill_ellipse(322, 980, 30, 12, SUIT)
+    fill_ellipse(524, 972, 30, 12, SUIT)
+    fill_polygon([(306, 442), (330, 306), (408, 388)], FUR)    # big upright ears
+    fill_polygon([(494, 442), (470, 306), (392, 388)], FUR)
+    fill_polygon([(322, 416), (338, 330), (390, 392)], INNER)
+    fill_polygon([(478, 416), (462, 330), (410, 392)], INNER)
+    fill_circle(400, 520, 150, FUR)                       # head
+    fill_polygon([(382, 384), (418, 384), (438, 560), (362, 560)], WHITE)  # blaze
+    fill_ellipse(400, 585, 100, 82, WHITE)                # muzzle
+    fill_circle(348, 502, 21, EYE)                        # big eyes + sparkles
+    fill_circle(452, 502, 21, EYE)
+    fill_circle(341, 495, 7, WHITE)
+    fill_circle(445, 495, 7, WHITE)
+    fill_circle(356, 510, 3, WHITE)
+    fill_circle(460, 510, 3, WHITE)
+    draw_line(316, 458, 366, 446, BROWN, 11)              # raised brows
+    draw_line(484, 458, 434, 446, BROWN, 11)
+    fill_ellipse(400, 560, 17, 13, NOSE)
+    fill_ellipse(400, 620, 66, 30, MOUTH)                 # wide open smile
+    fill_ellipse(424, 668, 24, 38, TONGUE)                # lolling tongue
+    draw_line(424, 640, 424, 696, TONGUE_D, 4)
+    fill_ring(400, 500, 233, 225, RIM)                    # helmet white rim
+    fill_ring(400, 500, 225, 219, DOME)                   # light-blue glass edge
+    draw_line(258, 402, 322, 320, WHITE, 12)              # glare streak
+    draw_line(238, 452, 264, 418, WHITE, 8)
+    # tilted instant-ramen cup, top-right
+    fill_polygon([(758, 162), (898, 130), (868, 302), (742, 286)], CUP)
+    fill_polygon([(766, 208), (892, 182), (898, 226), (772, 252)], RED)
+    fill_ellipse(828, 146, 72, 17, CUP_SH)
+    fill_ellipse(828, 144, 58, 12, BROTH)
+    pts = ((800, 150), (742, 240), (706, 330), (660, 420), (612, 500),
+           (552, 556), (486, 604), (430, 645))            # one long noodle
+    for a, b in zip(pts, pts[1:]):
+        draw_line(a[0], a[1], b[0], b[1], NOODLE, 9)
+    draw_line(670, 502, 770, 320, CHOP, 7)                # chopsticks toward cup
+    draw_line(684, 526, 788, 336, CHOP, 7)
+    for x, y, r in ((640, 428, 9), (700, 542, 7), (744, 380, 6),
+                    (620, 178, 6), (588, 664, 7)):        # broth droplets
+        fill_circle(x, y, r, BROTH)
+    for x, y, r in ((170, 190, 16), (900, 690, 13), (934, 408, 11),
+                    (120, 620, 10), (946, 150, 12)):      # sparkle stars
+        sparkle(x, y, r, SPARK)
+
+
+def write_png(path):
+    stride = W * 3
+    raw = bytearray()
+    for y in range(H):
+        raw.append(0)
+        raw += buf[y * stride:(y + 1) * stride]
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", binascii.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)   # 8-bit RGB
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+           + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
 
 
 if __name__ == "__main__":
-    main()
+    scene()
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, "entry.png")
+    write_png(out_path)
+    print("wrote", out_path)
